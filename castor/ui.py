@@ -24,9 +24,14 @@ class Dashboard:
 
     def _log_listener(self):
         """Listens for log messages from the pub/sub topic and adds them to our deque."""
-        with self._manager._logs.subscribe() as listener:
-            for msg in listener.listen():
+        try:
+            for msg in self._manager._logs.listen():
+                if self._server._shutdown_event.is_set():
+                    break
                 self._logs.append(msg)
+        except Exception:
+            # Listener may be interrupted during shutdown.
+            pass
 
     def _run_ui(self):
         layout = self._make_layout()
