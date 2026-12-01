@@ -31,7 +31,7 @@ def long_running_report():
 if __name__ == "__main__":
     print("--- Dispatching a cancellable background task ---")
     print("Run the worker in another terminal to see it run:")
-    print("castor examples.cancel:manager")
+    print("castor run examples.cancel:manager")
 
     task = long_running_report.submit()
     print(f"Dispatched report task with ID: {task.id}")
