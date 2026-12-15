@@ -1,6 +1,6 @@
 # Beaver 2.x Migration
 
-Castor 0.7.0 migrates from `beaver-db` 0.16.x to `beaver-db>=2.5,<3`.
+Castor 0.8.0 migrates from `beaver-db` 0.16.x to `beaver-db>=2.5,<3`.
 
 ## Summary
 

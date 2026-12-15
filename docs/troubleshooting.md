@@ -6,7 +6,7 @@
 
 **Cause:** BeaverDB 2.x runs a background reactor thread. `fork`-based process pools are unsafe in that context.
 
-**Fix:** Castor 0.7.0 uses `ProcessPoolExecutor` with `spawn`. Ensure you are running updated Castor code and not overriding executor behavior.
+**Fix:** Castor 0.8.0 uses `ProcessPoolExecutor` with `spawn`. Ensure you are running updated Castor code and not overriding executor behavior.
 
 ## `TaskHandle.resolve()` or Async Issues
 
@@ -14,7 +14,7 @@
 
 **Cause:** Beaver 0.x APIs are not compatible with Beaver 2.x.
 
-**Fix:** Use Castor 0.7.0+ and `beaver-db>=2.5,<3`.
+**Fix:** Use Castor 0.8.0+ and `beaver-db>=2.5,<3`.
 
 ## Pydantic Validation Errors for TaskResult
 

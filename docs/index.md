@@ -17,7 +17,7 @@ Castor is a minimalistic, embedded background task library for Python. It uses [
 
 ## Project Status
 
-Castor 0.7.0 targets `beaver-db>=2.5,<3` and Python `>=3.12`.
+Castor 0.8.0 targets `beaver-db>=2.5,<3` and Python `>=3.12`.
 
 Castor currently provides **best-effort** execution semantics:
 

@@ -2,7 +2,7 @@
 
 All notable changes to Castor will be documented in this file.
 
-## 0.7.0 - Unreleased
+## 0.8.0 - 2026-12-15
 
 ### Changed
 
@@ -19,6 +19,13 @@ All notable changes to Castor will be documented in this file.
 - **Retention-aware prune:** `Manager.prune(older_than_seconds=...)` cleans terminal tasks, result queues, and cancellation flags.
 - **CLI inspection commands:** `tasks`, `task`, `prune`, `stale`, `events`, `stats`.
 - **Basic pytest regression tests:** `tests/test_basic.py`.
+- **CI workflow:** GitHub Actions runs tests on Python 3.12 and 3.13.
+- **License file:** added MIT `LICENSE`.
+- **README badges:** updated repository links to `syalia-srl/castor` and added CI badge.
+
+### Notes
+
+- Version 0.8.0 is used because `castor-io` 0.7.0 was already published on PyPI from a separate line of development.
 
 ### Fixed
 
