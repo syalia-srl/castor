@@ -1,6 +1,7 @@
 import concurrent.futures
-import threading
 import importlib
+import multiprocessing
+import threading
 import traceback
 from datetime import datetime, timezone, timedelta
 from typing import Any, Literal
@@ -73,10 +74,16 @@ def _run_task(manager: Manager, task_id: str):
             result = func(*task.args, **task.kwargs)
             _succeed_task(manager, task, result)
 
-    except Exception:
-        # 4. Handle failed execution for non-cancellable tasks or setup errors
-        error_message = traceback.format_exc()
-        _fail_task(manager, task, error_message)
+    except Exception as exc:
+        # Handle failed execution for non-cancellable tasks or setup errors
+        tb_text = traceback.format_exc()
+        _fail_task(
+            manager,
+            task,
+            f"{type(exc).__name__}: {exc}",
+            error_type=type(exc).__name__,
+            tb=tb_text,
+        )
 
 
 def _succeed_task(manager: Manager, task: Task, result: Any):
@@ -99,27 +106,38 @@ def _succeed_task(manager: Manager, task: Task, result: Any):
     _handle_repetition(manager, task)
 
 
-def _fail_task(manager: Manager, task: Task, error: str, status: Literal["failed", "cancelling"] = "failed"): # <--- MODIFIED
+def _fail_task(
+    manager: Manager,
+    task: Task,
+    error: str,
+    status: Literal["failed", "cancelling"] = "failed",
+    error_type: str | None = None,
+    tb: str | None = None,
+):
     """Updates the task's state on failure and pushes the error."""
-    task.status = status # <--- MODIFIED
+    task.status = status
     task.finished_at = datetime.now(timezone.utc).isoformat()
     task.error = error
+    task.error_type = error_type or ("Cancelled" if status == "cancelling" else "TaskError")
+    task.traceback = tb
     manager._tasks[task.id] = task
-    if status == "cancelling": # <--- NEW
+    if status == "cancelling":
         manager.info(id=task.id, task=task.task_name, msg="Cancelled.")
     else:
-        manager.error(id=task.id, task=task.task_name, msg=error)
+        manager.error(id=task.id, task=task.task_name, msg=tb or error)
 
     result_queue = manager._db.queue(f"results::{task.id}", model=TaskResult)
     result_payload = TaskResult(
         id=task.id,
-        status="failed",
+        status=status,
         result=None,
         error=error,
+        error_type=task.error_type,
+        traceback=tb,
     )
     result_queue.put(result_payload, priority=1)
 
-    # NEW: Handle task repetition even on failure
+    # Handle task repetition even on failure
     _handle_repetition(manager, task)
 
 
@@ -178,8 +196,12 @@ class Server:
         self._manager = manager
         self._manager_path = manager_path  # Store the path for process tasks
         self._shutdown_event = threading.Event()
+        self._stopped = False
+        # Beaver 2.x runs a background reactor thread; forked workers inherit
+        # broken thread state, so process tasks use spawn.
         self._process_executor = concurrent.futures.ProcessPoolExecutor(
-            max_workers=workers
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("spawn"),
         )
         self._thread_executor = concurrent.futures.ThreadPoolExecutor(
             max_workers=threads
@@ -215,9 +237,12 @@ class Server:
             self.stop()
 
     def stop(self):
+        if self._stopped:
+            return
+        self._stopped = True
         self._shutdown_event.set()
-        self._thread_executor.shutdown(wait=True)
-        self._process_executor.shutdown(wait=True)
+        self._thread_executor.shutdown(wait=True, cancel_futures=False)
+        self._process_executor.shutdown(wait=True, cancel_futures=False)
 
     def _dispatch_task(self, task_id: str):
         task = self._manager.get_task(task_id)

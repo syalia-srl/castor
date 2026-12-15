@@ -1,3 +1,4 @@
+import asyncio
 import types
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -20,7 +21,7 @@ class Task(BaseModel):
     status: TaskStatus
     mode: TaskMode
     daemon: bool
-    cancellable: bool  # <--- NEW
+    cancellable: bool
     args: List[Any]
     kwargs: Dict[str, Any]
     enqueued_at: str
@@ -28,6 +29,8 @@ class Task(BaseModel):
     finished_at: Optional[str] = None
     result: Any = None
     error: Optional[str] = None
+    error_type: Optional[str] = None
+    traceback: Optional[str] = None
     execute_at: Optional[str] = None
     execute_every: Optional[float] = None
     execute_times: Optional[int] = None
@@ -40,6 +43,8 @@ class TaskResult(BaseModel):
     id: str
     status: TaskStatus
     error: Optional[str] = None
+    error_type: Optional[str] = None
+    traceback: Optional[str] = None
     result: Any = None
 
 
@@ -83,7 +88,7 @@ class TaskHandle:
         try:
             item = self._result_queue.get(timeout=timeout)
             result_payload = item.data
-            if result_payload.status == "failed":
+            if result_payload.status in ("failed", "cancelling"):
                 raise Exception(
                     result_payload.error
                     or "Task failed without a specific error message."
@@ -95,10 +100,9 @@ class TaskHandle:
             )
 
     async def resolve(self, timeout: Optional[float] = None) -> Any:
-        async_result_queue = self._result_queue.as_async()
-        item = await async_result_queue.get(timeout=timeout)
+        item = await asyncio.to_thread(self._result_queue.get, True, timeout)
         result_payload = item.data
-        if result_payload.status == "failed":
+        if result_payload.status in ("failed", "cancelling"):
             raise Exception(
                 result_payload.error or "Task failed without a specific error message."
             )
@@ -228,6 +232,7 @@ class Manager:
         self._cancellation_flags = self._db.dict("castor_cancellation_flags")
         self._registry: Dict[str, Callable] = {}
         self._logs = self._db.channel("castor_logs", model=LogMessage)
+        self._events = self._db.log("castor_events", model=LogMessage)
 
         if tasks:
             self.bind(tasks)
@@ -323,7 +328,10 @@ class Manager:
         return TaskHandle(task.id, self)
 
     def get_task(self, task_id: str) -> Optional[Task]:
-        return self._tasks.get(task_id)
+        try:
+            return self._tasks.get(task_id)
+        except KeyError:
+            return None
 
     def get_callable(self, task_name: str) -> Callable:
         return self._registry[task_name]
@@ -332,25 +340,132 @@ class Manager:
         """Checks if a cancellation flag has been set for the task."""
         return task_id in self._cancellation_flags
 
+    def _record_event(self, level: LogLevel, msg: str, id: str | None = None, task: str | None = None):
+        event = LogMessage(id=id, task=task, message=msg, level=level)
+        try:
+            self._logs.publish(event)
+        except Exception:
+            pass
+        try:
+            self._events.log(event)
+        except Exception:
+            pass
+
     def info(self, msg: str, id: str | None = None, task: str | None = None):
-        self._logs.publish(LogMessage(id=id, task=task, message=msg, level="info"))
+        self._record_event("info", msg, id=id, task=task)
 
     def error(self, msg: str, id: str | None = None, task: str | None = None):
-        self._logs.publish(LogMessage(id=id, task=task, message=msg, level="error"))
+        self._record_event("error", msg, id=id, task=task)
 
-    def prune(self):
+    def prune(self, older_than_seconds: float | None = None):
         """
-        Deletes all tasks from the main task dictionary that are in a terminal state
-        (i.e., 'success', 'failed', or 'cancelling').
+        Deletes terminal tasks ('success', 'failed', 'cancelling').
+        Also clears per-task result queues and cancellation flags to avoid unbounded growth.
+        If older_than_seconds is provided, only prunes tasks finished before that cutoff.
         """
         terminal_statuses = {"success", "failed", "cancelling"}
-        tasks_to_delete = [
-            task_id
-            for task_id, task in self._tasks.items()
-            if task.status in terminal_statuses
-        ]
+        cutoff = None
+        if older_than_seconds is not None:
+            cutoff = datetime.now(timezone.utc) - timedelta(seconds=older_than_seconds)
+
+        tasks_to_delete = []
+        for task_id, task in self._tasks.items():
+            if task.status not in terminal_statuses:
+                continue
+            if cutoff is not None:
+                ref = task.finished_at or task.enqueued_at
+                try:
+                    ref_dt = datetime.fromisoformat(ref)
+                except Exception:
+                    continue
+                if ref_dt >= cutoff:
+                    continue
+            tasks_to_delete.append(task_id)
 
         for task_id in tasks_to_delete:
             del self._tasks[task_id]
+            try:
+                self._db.queue(f"results::{task_id}", model=TaskResult).clear()
+            except Exception:
+                pass
+            try:
+                if task_id in self._cancellation_flags:
+                    del self._cancellation_flags[task_id]
+            except Exception:
+                pass
 
         return len(tasks_to_delete)
+
+    def list_tasks(self, status: TaskStatus | None = None) -> list[Task]:
+        """Returns tasks, optionally filtered by status."""
+        tasks = list(self._tasks.values())
+        if status is not None:
+            tasks = [t for t in tasks if t.status == status]
+        return sorted(tasks, key=lambda t: t.enqueued_at)
+
+    def stale_tasks(self, older_than_seconds: float = 300) -> list[Task]:
+        """
+        Reports running/pending tasks that look stale. Best-effort only:
+        this does not requeue or mutate tasks.
+        """
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=older_than_seconds)
+        stale: list[Task] = []
+        for task in self._tasks.values():
+            if task.status == "running":
+                ref = task.started_at or task.enqueued_at
+            elif task.status == "pending":
+                ref = task.execute_at or task.enqueued_at
+            else:
+                continue
+            try:
+                ref_dt = datetime.fromisoformat(ref)
+            except Exception:
+                continue
+            if ref_dt < cutoff:
+                stale.append(task)
+        return sorted(stale, key=lambda t: t.enqueued_at)
+
+    def recent_events(self, limit: int = 50, task_id: str | None = None) -> list[LogMessage]:
+        """Returns recent persistent events, newest last."""
+        try:
+            entries = self._events.range(limit=limit)
+        except Exception:
+            return []
+        events: list[LogMessage] = []
+        for entry in entries:
+            data = entry.data
+            msg = None
+            if isinstance(data, LogMessage):
+                msg = data
+            elif isinstance(data, dict):
+                try:
+                    msg = LogMessage.model_validate(data)
+                except Exception:
+                    pass
+            if msg is None:
+                continue
+            if task_id is not None and msg.id != task_id:
+                continue
+            events.append(msg)
+        return events
+
+    def stats(self) -> dict[str, int]:
+        """Returns task counts by status. Best-effort snapshot."""
+        counts = {s: 0 for s in ["pending", "running", "success", "failed", "cancelling"]}
+        for task in self._tasks.values():
+            counts[task.status] = counts.get(task.status, 0) + 1
+        counts["total"] = sum(counts.values())
+        return counts
+
+    def close(self):
+        """Closes the underlying BeaverDB."""
+        try:
+            self._db.close()
+        except Exception:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()

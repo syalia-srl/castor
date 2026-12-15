@@ -55,7 +55,7 @@ if __name__ == "__main__":
 
     print("\n--- Waiting for the first task's result ---")
     print("Run the worker in another terminal to see tasks being processed:")
-    print("castor examples.scheduled_tasks:manager")
+    print("castor run examples.schedule:manager")
 
     # We can still use .join() on the handles to wait for their completion.
     try:

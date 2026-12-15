@@ -6,12 +6,14 @@ readme = "README.md"
 authors = [
     { name = "Alejandro Piad", email = "apiad@apiad.net" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.12"
 dependencies = [
-    "beaver-db>=1.0.0",
+    "beaver-db>=2.5,<3",
+    "pydantic>=2.12",
     "typer>=0.19.2",
 ]
 classifiers = [
+    "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
@@ -27,4 +29,9 @@ build-backend = "hatchling.build"
 packages = ["castor"]
 
 [project.scripts]
-castor = "castor.cli:app"
+castor = "castor.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]

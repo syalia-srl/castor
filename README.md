@@ -7,9 +7,24 @@
 ![PyPi - Downloads (Monthly)](https://img.shields.io/pypi/dm/castor-io)
 ![Github - Commits](https://img.shields.io/github/commit-activity/m/apiad/castor)
 
-Castor is a minimalistic, embedded task manager built on [BeaverDB](https://github.com/apiad/beaver). It's designed to run background tasks (both process and thread-based) in applications where a complicated, distributed broker like Redis is overkill.
+Castor is a minimalistic, embedded task manager built on [BeaverDB](https://github.com/syalia-srl/beaver). It's designed to run background tasks (both process and thread-based) in applications where a complicated, distributed broker like Redis is overkill.
 
 It embraces the minimalistic philosophy of BeaverDB while still being feature-full for the use cases where it makes sense.
+
+## Documentation
+
+Full documentation is in [`docs/`](docs/index.md):
+
+- [Getting Started](docs/getting-started.md)
+- [Tasks and Workers](docs/tasks.md)
+- [Scheduling and Repetition](docs/scheduling.md)
+- [Cancellation](docs/cancellation.md)
+- [CLI Reference](docs/cli.md)
+- [Python API Reference](docs/api.md)
+- [Observability and Inspection](docs/observability.md)
+- [Architecture](docs/architecture.md)
+- [Beaver 2.x Migration](docs/migration-beaver2.md)
+- [Troubleshooting](docs/troubleshooting.md)
 
 ## Core Philosophy
 
@@ -18,12 +33,15 @@ It embraces the minimalistic philosophy of BeaverDB while still being feature-fu
 - **Developer Experience:** The API is designed to be intuitive, requiring minimal boilerplate to turn a function into a background task.
 - **Decoupled Architecture:** The application that enqueues a task is fully separate from the worker process that executes it. They communicate only through the shared database file.
 - **Targeted Concurrency:** Provides clear, mandatory choices for both I/O-bound (thread) and CPU-bound (process) concurrency models on a per-task basis.
+- **Best-Effort Semantics:** Castor prioritizes simplicity and local-first operation. Task execution is best-effort: there are no automatic retries, lease recovery, or exactly-once guarantees.
 
 ## Installation
 
 ```bash
 pip install castor-io
 ```
+
+> **Beaver 2.x migration (best-effort):** Castor now targets `beaver-db>=2.5,<3` and Python `>=3.12`. Before upgrading an existing deployment, back up your Castor `.db` file. This migration preserves Castor's best-effort semantics: no automatic retries, no lease/ack recovery, and worker crashes in critical windows may leave tasks lost or stale.
 
 ## Quickstart
 
@@ -74,7 +92,7 @@ You'll need two separate terminal windows.
 In Terminal 1, run the worker: The worker needs the import path to your manager instance.
 
 ```bash
-castor my_script:manager
+castor run my_script:manager
 ```
 
 In Terminal 2, run your script:
@@ -157,7 +175,7 @@ def handle_new_user_signup(email_address: str):
 In Terminal 1, run the worker: Point it to the configured manager in your main file.
 
 ```bash
-castor main:manager -i # Using interactive mode for a nice dashboard
+castor run main:manager -i # Using interactive mode for a nice dashboard
 ```
 
 In Terminal 2, run your FastAPI application:
@@ -176,59 +194,107 @@ You can now send requests to your API (e.g., `curl -X POST "/signup?email_addres
 - **Scheduled and Recurring Tasks**: Dispatch tasks to run at a specific time in the future using `at` or after a certain `delay`. Create recurring tasks that run `every` X seconds, for a specific number of `times`, or `until` a certain date.
 - **Cancellable Tasks**: For long-running tasks, you can enable cooperative cancellation. By writing your task as a generator and using `yield` as a checkpoint, the task can be stopped gracefully from another process.
 - **Synchronous and Asynchronous Results:** Block for a result with `.join()` or wait for it asynchronously with `.resolve()`.
+- **Persistent Event Log:** Castor records task events in a BeaverDB log for inspection, while keeping a live channel for the interactive dashboard.
+- **Inspection CLI:** List tasks, inspect one task, report stale tasks, view recent events, prune terminal tasks, and show stats.
+- **Structured Errors:** Failed tasks store `error`, `error_type`, and `traceback` for easier debugging.
 - **Reliable Backend:** Uses `beaver-db` for a simple and reliable file-based persistence layer.
 - **CLI Worker:** A built-in command-line interface to run the worker server.
 
-### Example: Cooperative Cancellation
+## CLI
 
-For long-running tasks that you might need to stop, you can implement cooperative cancellation with minimal boilerplate.
+The CLI entry point is `castor`. The old `castor module:manager` form is still accepted for backward compatibility and mapped to `castor run module:manager`.
 
-**1. Define a cancellable task**
+```bash
+# Run a worker
+castor run my_app.main:manager --workers 4 --threads 8
 
-Mark the task with `cancellable=True` and write it as a generator. Use `yield` at points where the task can be safely interrupted.
+# Run with interactive dashboard
+castor run my_app.main:manager -i
 
-```python
-# tasks.py
-import time
-from castor import task
+# List tasks
+castor tasks my_app.main:manager
+castor tasks my_app.main:manager --status pending --json
 
-@task(mode='thread', cancellable=True)
-def long_report():
-    """A long-running task that yields at each step."""
-    for i in range(10):
-        print(f"Processing step {i+1}/10...")
-        time.sleep(1)
-        yield # This is the cancellation checkpoint
-    return {"status": "complete"}
+# Inspect one task
+castor task my_app.main:manager <task-id>
+
+# Report stale running/pending tasks (report only, no automatic requeue)
+castor stale my_app.main:manager --older-than 300
+
+# Show recent persistent events
+castor events my_app.main:manager -n 50
+castor events my_app.main:manager --task <task-id>
+
+# Prune terminal tasks and clean result queues/cancellation flags
+castor prune my_app.main:manager
+castor prune my_app.main:manager --older-than 3600
+
+# Show task counts by status
+castor stats my_app.main:manager --json
 ```
 
-**2. Dispatch and cancel the task**
+## Best-Effort Semantics
 
-From your application code, you can request the task to stop.
+Castor is intentionally best-effort in this release:
 
-```python
-# main.py
-from tasks import long_report
-import time
+- No automatic retries/backoff/dead-letter queue.
+- No lease/heartbeat recovery and no automatic requeue of stale tasks.
+- No exactly-once or at-least-once delivery guarantee.
+- Cooperative cancellation only (`cancellable=True` tasks must `yield` checkpoints).
 
-# Dispatch the task
-report_task = long_report.submit()
-print(f"Dispatched task: {report_task.id}")
+If a task has external side effects, make it idempotent at the application level.
 
-# Let it run for a few seconds
-time.sleep(3)
+## Observability
 
-# Request cancellation
-print("Requesting cancellation...")
-report_task.cancel()
+- **Live logs:** The interactive dashboard subscribes to Castor's live channel.
+- **Persistent events:** Castor also writes events to a BeaverDB log (`castor_events`), queryable through `castor events ...`.
+- **Stale report:** `castor stale ...` reports old running/pending tasks for operator inspection. It does not mutate or requeue them.
+- **Stats:** `castor stats ...` returns task counts by status.
+
+## Examples
+
+The `examples/` directory contains runnable scripts:
+
+- `examples/simple.py` - basic thread/process tasks and `.join()`.
+- `examples/schedule.py` - delayed and recurring tasks.
+- `examples/cancel.py` - cooperative cancellation.
+- `examples/inspect_tasks.py` - submit tasks, inspect status/events/stats, and prune.
+
+Run an example with a worker:
+
+```bash
+castor run examples.simple:manager
+python examples/simple.py
 ```
 
-The worker will detect the cancellation request at the next `yield` point and terminate the task.
+## Development
+
+```bash
+uv sync --group dev
+uv run --group dev pytest -q
+```
+
+### Notes on multiprocessing cleanup
+
+Castor uses `ProcessPoolExecutor` with the `spawn` start method for process tasks. This is required because BeaverDB 2.x runs a background reactor thread, and `fork` is unsafe in that context.
+
+When a worker process is terminated abruptly (for example, `kill <pid>` during manual smoke tests), Python's multiprocessing resource tracker may emit a warning at shutdown such as:
+
+```text
+UserWarning: resource_tracker: There appear to be leaked semaphore objects to clean up at shutdown
+```
+
+This is a cleanup warning from abrupt process termination, not a Castor task failure. In normal operation, stop workers with `Ctrl+C` or let the CLI/server shut down cleanly so executors and the BeaverDB connection are closed.
 
 ## Roadmap
 
-Castor is actively being developed. The immediate roadmap is focused on stability and developer experience:
+Castor is actively being developed. Possible future improvements include:
 
-- **Retries and Error Handling**: Implementing robust mechanisms for automatic task retries with configurable backoff strategies and support for dead-letter queues.
-- **More Examples**: Adding a wider variety of examples to the documentation, showcasing how to integrate Castor with popular web frameworks and other real-world scenarios.
-- **Comprehensive Unit Tests**: Increasing the test coverage to ensure all features are reliable and to prevent regressions.
+- **Retries and Dead-Letter Queues**: Optional automatic retries with backoff and dead-letter handling.
+- **Lease/Heartbeat Recovery**: Optional recovery for crashed workers with explicit delivery semantics.
+- **Richer Metrics**: Latency histograms, worker metrics, and export formats.
+- **More Integrations**: More examples for web frameworks and deployment patterns.
+
+## License
+
+MIT
