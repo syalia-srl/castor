@@ -3,9 +3,10 @@
 <!-- Project badges -->
 ![PyPI - Version](https://img.shields.io/pypi/v/castor-io)
 ![PyPi - Python Version](https://img.shields.io/pypi/pyversions/castor-io)
-![Github - Open Issues](https://img.shields.io/github/issues-raw/apiad/castor)
+![CI](https://github.com/syalia-srl/castor/actions/workflows/ci.yml/badge.svg)
+![Github - Open Issues](https://img.shields.io/github/issues-raw/syalia-srl/castor)
 ![PyPi - Downloads (Monthly)](https://img.shields.io/pypi/dm/castor-io)
-![Github - Commits](https://img.shields.io/github/commit-activity/m/apiad/castor)
+![Github - Commits](https://img.shields.io/github/commit-activity/m/syalia-srl/castor)
 
 Castor is a minimalistic, embedded task manager built on [BeaverDB](https://github.com/syalia-srl/beaver). It's designed to run background tasks (both process and thread-based) in applications where a complicated, distributed broker like Redis is overkill.
 
@@ -297,4 +298,4 @@ Castor is actively being developed. Possible future improvements include:
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).

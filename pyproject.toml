@@ -1,6 +1,6 @@
 [project]
 name = "castor-io"
-version = "0.7.0"
+version = "0.8.0"
 description = "Minimalistic, embedded task manager."
 readme = "README.md"
 authors = [
